@@ -110,6 +110,55 @@ describe('port', () => {
     const gateNames = parsed.gate.map((g) => g.name).sort();
     assert.deepEqual(gateNames, ['clean-one', 'nasty-one']);
   });
+
+  it('dry-run names every file that would change', () => {
+    const dst = tree.dir('cli-files');
+    const r = run(['port', src, dst, '--name', 'clean-one']);
+    assert.match(r.stdout, /Dry run/);
+    assert.match(r.stdout, /\+ SKILL\.md/);
+    assert.match(r.stdout, /1 add/);
+    assert.equal(existsSync(join(dst, 'clean-one')), false);
+  });
+
+  it('rejects --skip-scan instead of installing unsanned', () => {
+    const dst = tree.dir('cli-skip');
+    const r = run(['port', src, dst, '--apply', '--skip-scan', '--name', 'nasty-one']);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /skip-scan/);
+    assert.match(r.stderr, /never will be/);
+    assert.equal(existsSync(join(dst, 'nasty-one')), false);
+  });
+
+  it('rejects --no-scan the same way', () => {
+    const r = run(['port', src, tree.dir('cli-noscan'), '--no-scan']);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /no-scan/);
+  });
+});
+
+describe('sync', () => {
+  it('moves unique skills both ways and still refuses high-risk ones', () => {
+    const left = tree.dir('cli-sync-l');
+    const right = tree.dir('cli-sync-r');
+    tree.skill('cli-sync-l', 'from-left', CLEAN_SKILL);
+    tree.skill('cli-sync-r', 'from-right', CLEAN_SKILL);
+    tree.skill('cli-sync-l', 'evil-left', DANGEROUS_SKILL);
+
+    const dry = run(['sync', left, right, '--json']);
+    const parsed = JSON.parse(dry.stdout);
+    assert.equal(parsed.applied, false);
+    assert.equal(parsed.mode, 'sync');
+    const byName = Object.fromEntries(parsed.plan.map((a) => [a.name, a]));
+    assert.equal(byName['from-left'].direction, 'left-to-right');
+    assert.equal(byName['from-right'].direction, 'right-to-left');
+    assert.equal(existsSync(join(right, 'from-left')), false, 'dry-run must not sync');
+
+    const applied = run(['sync', left, right, '--apply']);
+    assert.equal(applied.code, 2);
+    assert.ok(existsSync(join(right, 'from-left', 'SKILL.md')));
+    assert.ok(existsSync(join(left, 'from-right', 'SKILL.md')));
+    assert.equal(existsSync(join(right, 'evil-left')), false);
+  });
 });
 
 describe('list and diff', () => {

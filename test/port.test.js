@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { applyPort, backupStamp, diffLocations, planPort } from '../src/port.js';
+import { applyPort, backupStamp, describeFileChanges, diffLocations, planPort, planSync } from '../src/port.js';
 import { listSkillNames, resolveLocation, UnknownToolError } from '../src/adapters.js';
 import { parseFrontmatter, readSkill } from '../src/skill.js';
 import { CLEAN_SKILL, makeTree } from './fixtures.js';
@@ -116,6 +116,84 @@ describe('applying a port', () => {
 
     assert.equal(results.find((r) => r.name === 'ok-one').status, 'ported');
     assert.equal(results.find((r) => r.name === 'ghost').status, 'failed');
+  });
+});
+
+describe('file-level dry-run', () => {
+  it('lists every path that would be added, updated, removed or kept', () => {
+    const src = tree.dir('files-src');
+    const dest = tree.dir('files-dst');
+    tree.skill('files-src', 'thing', CLEAN_SKILL, {
+      'scripts/new.sh': 'echo new\n',
+      'scripts/old.sh': 'echo changed\n',
+    });
+    tree.skill('files-dst', 'thing', CLEAN_SKILL, {
+      'scripts/old.sh': 'echo original\n',
+      'scripts/gone.sh': 'echo leftover\n',
+    });
+    const changes = describeFileChanges(join(src, 'thing'), join(dest, 'thing'), 'replace');
+    const byPath = Object.fromEntries(changes.map((c) => [c.path, c.change]));
+    assert.equal(byPath['SKILL.md'], 'keep');
+    assert.equal(byPath['scripts/new.sh'], 'add');
+    assert.equal(byPath['scripts/old.sh'], 'update');
+    assert.equal(byPath['scripts/gone.sh'], 'remove');
+  });
+
+  it('attaches that list to every copy/replace in the plan', () => {
+    const from = loc(tree.dir('attach-src'));
+    const to = loc(tree.dir('attach-dst'));
+    tree.skill('attach-src', 'alpha', CLEAN_SKILL, { 'notes.md': 'hi\n' });
+    const plan = planPort({ from, to });
+    const alpha = plan.actions.find((a) => a.name === 'alpha');
+    assert.ok(Array.isArray(alpha.files));
+    assert.ok(alpha.files.some((f) => f.path === 'notes.md' && f.change === 'add'));
+    assert.ok(alpha.files.some((f) => f.path === 'SKILL.md' && f.change === 'add'));
+  });
+});
+
+describe('two-way sync', () => {
+  it('copies each unique skill toward the side that is missing it', () => {
+    const left = loc(tree.dir('sync-l'));
+    const right = loc(tree.dir('sync-r'));
+    tree.skill('sync-l', 'only-left');
+    tree.skill('sync-r', 'only-right');
+    tree.skill('sync-l', 'both');
+    tree.skill('sync-r', 'both');
+
+    const plan = planSync({ left, right });
+    const byName = Object.fromEntries(plan.actions.map((a) => [a.name, a]));
+    assert.equal(byName['only-left'].action, 'copy');
+    assert.equal(byName['only-left'].direction, 'left-to-right');
+    assert.equal(byName['only-right'].action, 'copy');
+    assert.equal(byName['only-right'].direction, 'right-to-left');
+    assert.equal(byName.both.action, 'skip');
+  });
+
+  it('with --overwrite, a shared name is replaced left → right only', () => {
+    const left = loc(tree.dir('sync-ow-l'));
+    const right = loc(tree.dir('sync-ow-r'));
+    tree.skill('sync-ow-l', 'shared', CLEAN_SKILL.replace('Changelog entry', 'LEFT'));
+    tree.skill('sync-ow-r', 'shared', CLEAN_SKILL.replace('Changelog entry', 'RIGHT'));
+    const plan = planSync({ left, right, overwrite: true });
+    const shared = plan.actions.find((a) => a.name === 'shared');
+    assert.equal(shared.action, 'replace');
+    assert.equal(shared.direction, 'left-to-right');
+    assert.ok(shared.files.some((f) => f.path === 'SKILL.md' && f.change === 'update'));
+  });
+
+  it('applies both directions without writing the refused side', () => {
+    const left = loc(tree.dir('sync-app-l'));
+    const right = loc(tree.dir('sync-app-r'));
+    tree.skill('sync-app-l', 'from-left');
+    tree.skill('sync-app-r', 'from-right');
+    const plan = planSync({ left, right });
+    const results = applyPort(plan, {
+      allowedNames: ['from-left', 'from-right'],
+      backupDir: join(tree.root, 'sync-bk'),
+    });
+    assert.ok(existsSync(join(right.root, 'from-left', 'SKILL.md')));
+    assert.ok(existsSync(join(left.root, 'from-right', 'SKILL.md')));
+    assert.equal(results.every((r) => r.status === 'ported'), true);
   });
 });
 

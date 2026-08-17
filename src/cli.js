@@ -22,6 +22,7 @@ import {
   evaluate,
   listSkillNames,
   planPort,
+  planSync,
   readSkill,
   resolveLocation,
   summarise,
@@ -40,6 +41,7 @@ Usage:
   skillporter scan <location> [--name N...]  Scan skills; exit 2 on high risk
   skillporter diff <from> <to>               Compare two locations
   skillporter port <from> <to> [options]     Copy skills (scanned first)
+  skillporter sync <left> <right> [options]  Two-way port (scanned first)
 
 Locations:
   ${ADAPTER_IDS.join(', ')}
@@ -48,9 +50,10 @@ Locations:
 
 Options:
   --name <n>       Restrict to one skill (repeatable)
-  --apply          Actually write. Without it, port only shows the plan.
+  --apply          Actually write. Without it, port/sync only shows the plan.
   --overwrite      Replace skills that already exist at the target
   --force          Install even if the scanner refuses (still reported)
+                   There is no --skip-scan. The gate always runs.
   --json           Machine-readable output
   --rules <path>   Use a custom dangerous-patterns.json
   -h, --help       This message
@@ -73,6 +76,14 @@ function parseArgs(argv) {
       const v = argv[++i];
       if (!v) throw new Error('--rules needs a path');
       opts.rules = v;
+    } else if (arg === '--skip-scan' || arg === '--no-scan' || arg === '--unsafe') {
+      // These flags must never exist. A tool whose job is the gate cannot
+      // ship a quiet way around it. Reject loudly so a copied-from-the-internet
+      // command that assumed they existed fails closed.
+      throw new Error(
+        `'${arg}' is not a flag and never will be. Every install is scanned; ` +
+          `the only override is --force, which still prints the findings.`
+      );
     } else if (arg.startsWith('--')) {
       opts.flags.add(arg.slice(2));
     } else if (arg === '-h') {
@@ -104,6 +115,8 @@ function main(argv) {
       return cmdDiff(positional[1], positional[2], opts);
     case 'port':
       return cmdPort(positional[1], positional[2], opts);
+    case 'sync':
+      return cmdSync(positional[1], positional[2], opts);
     default:
       process.stderr.write(`Unknown command '${command}'.\n\n${USAGE}`);
       return 1;
@@ -205,26 +218,66 @@ function cmdDiff(fromSpec, toSpec, opts) {
   }
 }
 
-function cmdPort(fromSpec, toSpec, opts) {
-  if (!fromSpec || !toSpec) throw new Error('port needs <from> and <to>');
-  const from = resolveLocation(fromSpec, { mustExist: true });
-  const to = resolveLocation(toSpec);
-  const apply = opts.flags.has('apply');
-  const force = opts.flags.has('force');
-
-  const plan = planPort({ from, to, names: opts.names, overwrite: opts.flags.has('overwrite') });
-
-  // Gate every skill we would actually write, before writing any of them.
+function gatePlan(plan, { force, rules }) {
   const gated = [];
   const allowedNames = [];
   for (const action of plan.actions) {
     if (action.action === 'missing' || action.action === 'skip') continue;
-    const result = evaluate(action.src, { rulesPath: opts.rules });
+    const result = evaluate(action.src, { rulesPath: rules });
     const verdict = decide(result, { force });
-    gated.push({ name: action.name, action: action.action, verdict: result.verdict, allowed: verdict.allowed, reason: verdict.reason, high: result.highCount, medium: result.mediumCount, low: result.lowCount, rules: summarise(result) });
+    gated.push({
+      name: action.name,
+      action: action.action,
+      direction: action.direction ?? 'left-to-right',
+      verdict: result.verdict,
+      allowed: verdict.allowed,
+      reason: verdict.reason,
+      high: result.highCount,
+      medium: result.mediumCount,
+      low: result.lowCount,
+      rules: summarise(result),
+      files: action.files ?? [],
+    });
     if (verdict.allowed) allowedNames.push(action.name);
   }
+  return { gated, allowedNames };
+}
 
+function printFilePlan(action) {
+  const files = action.files ?? [];
+  if (!files.length) return;
+  const interesting = files.filter((f) => f.change !== 'keep');
+  const kept = files.length - interesting.length;
+  const rows = interesting.length ? interesting : files.slice(0, 3);
+  for (const f of rows) {
+    const mark =
+      f.change === 'add'
+        ? `${C.green}+${C.off}`
+        : f.change === 'update'
+          ? `${C.yellow}~${C.off}`
+          : f.change === 'remove'
+            ? `${C.red}-${C.off}`
+            : `${C.dim}=${C.off}`;
+    process.stdout.write(`         ${mark} ${f.path}\n`);
+  }
+  if (kept && interesting.length) {
+    process.stdout.write(`         ${C.dim}= ${kept} unchanged${C.off}\n`);
+  }
+}
+
+function printPlanActions(plan) {
+  for (const action of plan.actions) {
+    if (action.action === 'skip') {
+      process.stdout.write(`${C.dim}skip${C.off}   ${action.name} — ${action.reason}\n`);
+      printFilePlan(action);
+    }
+    if (action.action === 'missing') {
+      process.stdout.write(`${C.yellow}missing${C.off} ${action.name} — ${action.reason}\n`);
+    }
+  }
+}
+
+function finishMove({ from, to, plan, gated, allowedNames, apply, json, verb }) {
   const refusedCount = gated.filter((g) => !g.allowed).length;
   const forcedCount = gated.filter((g) => g.allowed && g.verdict === VERDICT.REFUSE).length;
 
@@ -235,22 +288,29 @@ function cmdPort(fromSpec, toSpec, opts) {
     results = applyPort(plan, { allowedNames, backupDir });
   }
 
-  if (opts.flags.has('json')) {
-    process.stdout.write(JSON.stringify({ from, to, applied: apply, plan: plan.actions, gate: gated, results, backupDir }, null, 2) + '\n');
+  if (json) {
+    process.stdout.write(
+      JSON.stringify({ from, to, applied: apply, mode: plan.mode ?? 'port', plan: plan.actions, gate: gated, results, backupDir }, null, 2) + '\n'
+    );
     return refusedCount ? 2 : 0;
   }
 
-  process.stdout.write(`${C.bold}${from.label}${C.off} → ${C.bold}${to.label}${C.off} ${C.dim}${to.root}${C.off}\n\n`);
-  for (const g of gated) printReport(g, { showAction: true });
-
-  for (const action of plan.actions) {
-    if (action.action === 'skip') process.stdout.write(`${C.dim}skip${C.off}   ${action.name} — ${action.reason}\n`);
-    if (action.action === 'missing') process.stdout.write(`${C.yellow}missing${C.off} ${action.name} — ${action.reason}\n`);
+  const arrow = plan.mode === 'sync' ? ' ↔ ' : ' → ';
+  process.stdout.write(`${C.bold}${from.label}${C.off}${arrow}${C.bold}${to.label}${C.off} ${C.dim}${to.root}${C.off}\n\n`);
+  for (const g of gated) {
+    printReport(g, { showAction: true });
+    if (g.allowed) printFilePlan(g);
   }
+  printPlanActions(plan);
 
   if (!apply) {
+    const would = gated.filter((g) => g.allowed);
+    const fileAdds = would.flatMap((g) => (g.files ?? []).filter((f) => f.change === 'add'));
+    const fileUpdates = would.flatMap((g) => (g.files ?? []).filter((f) => f.change === 'update'));
+    const fileRemoves = would.flatMap((g) => (g.files ?? []).filter((f) => f.change === 'remove'));
     process.stdout.write(
-      `\n${C.bold}Dry run.${C.off} ${allowedNames.length} skill(s) would be written` +
+      `\n${C.bold}Dry run.${C.off} Would write ${would.length} skill(s)` +
+        ` (${fileAdds.length} add, ${fileUpdates.length} update, ${fileRemoves.length} remove)` +
         (refusedCount ? `, ${C.red}${refusedCount} refused${C.off}` : '') +
         `. Re-run with --apply to write.\n`
     );
@@ -259,7 +319,7 @@ function cmdPort(fromSpec, toSpec, opts) {
 
   const ported = (results ?? []).filter((r) => r.status === 'ported');
   const failed = (results ?? []).filter((r) => r.status === 'failed');
-  process.stdout.write(`\n${C.green}Ported ${ported.length} skill(s).${C.off}\n`);
+  process.stdout.write(`\n${C.green}${verb} ${ported.length} skill(s).${C.off}\n`);
   if (backupDir && ported.some((r) => r.backup)) {
     process.stdout.write(`Replaced skills backed up to ${backupDir}\n`);
   }
@@ -273,6 +333,42 @@ function cmdPort(fromSpec, toSpec, opts) {
     process.stdout.write(`${C.red}failed${C.off} ${f.name}: ${f.error}\n`);
   }
   return refusedCount ? 2 : failed.length ? 1 : 0;
+}
+
+function cmdPort(fromSpec, toSpec, opts) {
+  if (!fromSpec || !toSpec) throw new Error('port needs <from> and <to>');
+  const from = resolveLocation(fromSpec, { mustExist: true });
+  const to = resolveLocation(toSpec);
+  const plan = planPort({ from, to, names: opts.names, overwrite: opts.flags.has('overwrite') });
+  const { gated, allowedNames } = gatePlan(plan, { force: opts.flags.has('force'), rules: opts.rules });
+  return finishMove({
+    from,
+    to,
+    plan,
+    gated,
+    allowedNames,
+    apply: opts.flags.has('apply'),
+    json: opts.flags.has('json'),
+    verb: 'Ported',
+  });
+}
+
+function cmdSync(leftSpec, rightSpec, opts) {
+  if (!leftSpec || !rightSpec) throw new Error('sync needs <left> and <right>');
+  const left = resolveLocation(leftSpec, { mustExist: true });
+  const right = resolveLocation(rightSpec);
+  const plan = planSync({ left, right, names: opts.names, overwrite: opts.flags.has('overwrite') });
+  const { gated, allowedNames } = gatePlan(plan, { force: opts.flags.has('force'), rules: opts.rules });
+  return finishMove({
+    from: left,
+    to: right,
+    plan,
+    gated,
+    allowedNames,
+    apply: opts.flags.has('apply'),
+    json: opts.flags.has('json'),
+    verb: 'Synced',
+  });
 }
 
 function printReport(r, { showAction = false } = {}) {

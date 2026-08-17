@@ -7,4 +7,4 @@
 export { ADAPTERS, ADAPTER_IDS, detectInstalled, listSkillNames, resolveLocation, expandHome, UnknownToolError } from './adapters.js';
 export { isSkillDir, listSkillFiles, parseFrontmatter, readSkill } from './skill.js';
 export { VERDICT, decide, evaluate, summarise } from './gate.js';
-export { applyPort, backupStamp, diffLocations, planPort } from './port.js';
+export { applyPort, backupStamp, describeFileChanges, diffLocations, planPort, planSync } from './port.js';

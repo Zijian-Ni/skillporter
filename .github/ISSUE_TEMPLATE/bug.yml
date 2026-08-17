@@ -1,25 +1,33 @@
 name: Bug report
-description: Something parsed wrong, clustered wrong, or mutated data it should not have
+description: The gate did not gate, or a dry-run wrote something
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting. **Do not paste real memory files.**
-        Reduce the problem to a few synthetic markdown lines.
+        **If a skill was written without being scanned, or a refused skill
+        landed on disk, that is a security bug and the top priority.**
+        Say so clearly in the title.
   - type: dropdown
-    id: command
+    id: kind
     attributes:
-      label: Which command?
-      options: [inventory, dupes, decay, prune, export, viewer, other]
+      label: What happened?
+      options:
+        - A skill was installed without a scan (SKIPPED GATE — urgent)
+        - A refused skill was written to the target
+        - A dry-run created or changed files
+        - --skip-scan / --no-scan was accepted
+        - Scan missed a dangerous pattern in a support file
+        - Sync copied the wrong direction
+        - Something else
     validations:
       required: true
   - type: textarea
-    id: sample
+    id: repro
     attributes:
-      label: Minimal sample (synthetic)
-      description: The smallest markdown that reproduces the problem. No real names, no secrets.
-      render: markdown
+      label: Reproduction
+      description: Smallest commands plus a synthetic SKILL.md. Do not paste a real skill you do not want public.
+      render: shell
     validations:
       required: true
   - type: textarea
@@ -28,15 +36,8 @@ body:
       label: What you expected vs what happened
     validations:
       required: true
-  - type: checkboxes
-    id: safety
-    attributes:
-      label: If this is a data-loss report
-      options:
-        - label: I still have the timestamped backup under `_memory-lens-backups/`
-        - label: I have not run prune a second time
   - type: input
-    id: version
+    id: env
     attributes:
-      label: memory-lens version and Node version
+      label: skillporter version and Node version
       placeholder: "0.1.0 / Node 20.11.0"

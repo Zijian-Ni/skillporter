@@ -68,3 +68,32 @@ jobs:
           mkdir -p /tmp/clean/fine
           printf -- '---\nname: fine\ndescription: Reads the git log.\n---\n\nRun git log.\n' > /tmp/clean/fine/SKILL.md
           node src/cli.js scan /tmp/clean
+
+      - name: --skip-scan must be rejected and write nothing
+        run: |
+          mkdir -p /tmp/skip-dst
+          set +e
+          node src/cli.js port /tmp/gate /tmp/skip-dst --apply --skip-scan
+          code=$?
+          set -e
+          if [ "$code" != "1" ]; then
+            echo "::error::expected exit 1 for --skip-scan, got $code"
+            exit 1
+          fi
+          if [ -e /tmp/skip-dst/evil ]; then
+            echo "::error::--skip-scan wrote a skill"
+            exit 1
+          fi
+          echo "skip-scan rejected as expected"
+
+      - name: Dry-run must list the files it would write
+        run: |
+          mkdir -p /tmp/dry-dst
+          out=$(node src/cli.js port /tmp/clean /tmp/dry-dst)
+          echo "$out" | grep -q '+ SKILL.md'
+          echo "$out" | grep -q 'Dry run'
+          if [ -e /tmp/dry-dst/fine ]; then
+            echo "::error::dry-run created a skill directory"
+            exit 1
+          fi
+          echo "dry-run listed files and wrote nothing"

@@ -5,7 +5,7 @@ Thanks for taking a look.
 ## Running things
 
 ```bash
-npm test          # 51 tests, zero dependencies
+npm test          # zero dependencies, no install step
 node src/cli.js   # usage
 ```
 
@@ -21,7 +21,8 @@ have to keep passing unchanged. In particular:
 - a high-risk finding refuses the install
 - a refused skill leaves nothing on disk
 - `--force` still reports what it overrode
-- a dry run writes nothing
+- a dry run writes nothing, and names every file that would change
+- `--skip-scan` / `--no-scan` / `--unsafe` are rejected, never accepted
 
 If you believe one of those rules is wrong, open an issue first — that is a
 design discussion, not a patch.
