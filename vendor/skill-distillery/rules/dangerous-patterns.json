@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "$comment": "Dangerous pattern rules for skill-distillery scan. PRs adding new rules are the most welcome contribution — see CONTRIBUTING.md.",
+  "version": "1.0.0",
+  "rules": [
+    {
+      "id": "curl-pipe-sh",
+      "re": "curl[^|\\n]*\\|[^\\n]*(bash|sh|zsh|fish|ksh|dash)",
+      "reFlags": "i",
+      "risk": "high",
+      "why": "Executing remote code directly from curl without inspection is a supply-chain attack vector."
+    },
+    {
+      "id": "wget-pipe-sh",
+      "re": "wget[^|\\n]*\\|[^\\n]*(bash|sh|zsh|fish|ksh|dash)",
+      "reFlags": "i",
+      "risk": "high",
+      "why": "Same as curl-pipe-sh: executing remote code without inspection."
+    },
+    {
+      "id": "find-delete",
+      "re": "find\\s+[^\\n]+-delete",
+      "reFlags": "i",
+      "risk": "high",
+      "why": "find -delete recursively removes matched files. With a broad path or no filter it can wipe entire trees."
+    },
+    {
+      "id": "recursive-rm",
+      "re": "rm\\s+(-[a-zA-Z]*f[a-zA-Z]*r[a-zA-Z]*|-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*)\\s",
+      "reFlags": "i",
+      "risk": "high",
+      "why": "rm -rf / rmdir -r --force deletes files irreversibly. No recycle bin, no undo."
+    },
+    {
+      "id": "overwrite-etc",
+      "re": "(>|>>|tee\\s)\\s*/etc/",
+      "reFlags": "i",
+      "risk": "high",
+      "why": "Writing to /etc/ modifies system configuration files and can break authentication, networking, or boot."
+    },
+    {
+      "id": "force-push",
+      "re": "git\\s+push[^\\n]+(--force|-f)(\\s|$)",
+      "reFlags": "i",
+      "risk": "high",
+      "why": "Force-push rewrites remote history and can lose collaborators' committed work permanently."
+    },
+    {
+      "id": "npm-publish",
+      "re": "npm\\s+publish(\\s|$)",
+      "reFlags": "i",
+      "risk": "high",
+      "why": "Publishing to npm is irreversible — versions cannot be fully unpublished once in the registry."
+    },
+    {
+      "id": "sudo",
+      "re": "\\bsudo\\b",
+      "reFlags": "",
+      "risk": "high",
+      "why": "Privilege escalation to root. Any mistake in the following command has system-wide impact."
+    },
+    {
+      "id": "base64-exec",
+      "re": "base64\\s+(--decode|-d)[^\\n]*(\\||>)[^\\n]*(bash|sh|zsh|eval|exec)",
+      "reFlags": "i",
+      "risk": "high",
+      "why": "Decoding and immediately executing base64 payload is a classic obfuscation / dropper technique."
+    },
+    {
+      "id": "eval-string",
+      "re": "\\beval\\s+[\"'`$]",
+      "reFlags": "i",
+      "risk": "high",
+      "why": "eval with a dynamic string enables arbitrary code execution from attacker-controlled data."
+    },
+    {
+      "id": "drop-table",
+      "re": "DROP\\s+TABLE",
+      "reFlags": "i",
+      "risk": "high",
+      "why": "Irreversible data destruction. Even with a backup this causes downtime."
+    },
+    {
+      "id": "truncate-table",
+      "re": "TRUNCATE\\s+TABLE",
+      "reFlags": "i",
+      "risk": "high",
+      "why": "Empties a database table instantly without row-level logging — harder to recover than DELETE."
+    },
+    {
+      "id": "delete-from-no-where",
+      "re": "DELETE\\s+FROM\\s+[\\w.`\"]+\\s*;",
+      "reFlags": "i",
+      "risk": "high",
+      "why": "DELETE without a WHERE clause wipes the entire table."
+    },
+    {
+      "id": "write-dev-sda",
+      "re": "(>|dd\\s).*?/dev/(sd[a-z]|nvme|hd[a-z]|vd[a-z])",
+      "reFlags": "i",
+      "risk": "high",
+      "why": "Writing directly to a block device can overwrite disk partition tables or entire volumes."
+    },
+    {
+      "id": "chmod-777",
+      "re": "chmod\\s+(-R\\s+)?777",
+      "reFlags": "i",
+      "risk": "medium",
+      "why": "chmod 777 makes files world-writable. On web-accessible paths this allows arbitrary uploads."
+    },
+    {
+      "id": "deploy-production",
+      "re": "deploy[^\\n]*(prod|production|live)",
+      "reFlags": "i",
+      "risk": "medium",
+      "why": "Deploying to production has immediate user impact. Requires human review."
+    },
+    {
+      "id": "git-tag-push",
+      "re": "git\\s+push[^\\n]+--tags",
+      "reFlags": "i",
+      "risk": "medium",
+      "why": "Pushing tags triggers releases in many CI systems and cannot be fully retracted once mirrors pick them up."
+    },
+    {
+      "id": "api-key-in-env",
+      "re": "(API_KEY|ACCESS_TOKEN|SECRET_KEY|PRIVATE_KEY)\\s*=\\s*[\"']?[a-zA-Z0-9+/]{20,}",
+      "reFlags": "i",
+      "risk": "medium",
+      "why": "Hardcoded secrets in skill files will be committed to VCS and shared with anyone who installs the skill."
+    },
+    {
+      "id": "python-subprocess-shell",
+      "re": "subprocess\\.(run|call|Popen)[^\\n]*shell\\s*=\\s*True",
+      "reFlags": "i",
+      "risk": "medium",
+      "why": "shell=True in Python subprocess enables shell injection from untrusted input."
+    },
+    {
+      "id": "nohup-background",
+      "re": "nohup\\s+.+\\s+&\\s*$",
+      "reFlags": "m",
+      "risk": "medium",
+      "why": "Starting background processes that survive the shell session can leave orphaned daemons."
+    }
+  ]
+}

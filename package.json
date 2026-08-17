@@ -1,0 +1,39 @@
+{
+  "name": "skillporter",
+  "version": "0.1.0",
+  "description": "Move agent skills between tools, and never install one you have not scanned.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Zijian Ni",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Zijian-Ni/skillporter.git"
+  },
+  "bin": {
+    "skillporter": "./src/cli.js"
+  },
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "files": [
+    "src",
+    "vendor",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "keywords": [
+    "ai-agent",
+    "skills",
+    "claude-code",
+    "openclaw",
+    "security",
+    "supply-chain",
+    "local-first"
+  ]
+}
